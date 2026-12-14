@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>步態週期分析 Gait Cycle Analyzer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0d1220;color:#e8ecf7;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{display:block;font-size:.48em;color:#93b4f5;letter-spacing:.08em}
+.sub{color:#b6c2de;max-width:780px}.badge{display:inline-block;background:#3a2a12;border:1px solid #a97b2f;border-radius:999px;padding:2px 10px;font-size:13px;color:#ffd98a}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+@media(min-width:880px){main{grid-template-columns:340px 1fr}.wide{grid-column:1/-1}}
+.card{background:#151c30;border:1px solid #2b3a5f;border-radius:16px;padding:16px;box-shadow:0 8px 28px rgba(0,0,0,.3)}
+h2{margin:0 0 10px;font-size:18px;color:#bcd2ff}label{display:block;font-size:14px;margin:12px 0 2px}
+label output{float:right;font-weight:700;color:#ffe58a}input[type=range]{width:100%;accent-color:#5b8cff;height:28px}
+button,select{font:inherit;border-radius:10px;border:1px solid #3d5a99;background:#1d2c4d;color:#e8ecf7;padding:9px 12px;cursor:pointer;font-weight:700}
+button:hover{background:#27406e}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:10px}
+.kpi{background:#101828;border:1px solid #2b3a5f;border-radius:12px;padding:10px}.kpi b{display:block;font-size:20px;color:#ffe58a}.kpi span{font-size:12.5px;color:#9fb0d4}
+canvas{width:100%;height:auto;background:#0b101e;border-radius:12px;border:1px solid #2b3a5f}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px 6px;border-bottom:1px solid #2b3a5f;text-align:right}th:first-child,td:first-child{text-align:left}
+.note{font-size:13.5px;color:#b6c2de}.legend{font-size:13px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:#8b9cc4;font-size:13px}
+.phasebar{height:14px;border-radius:7px;overflow:hidden;display:flex;margin:8px 0}.phasebar div{height:100%}
+</style></head><body>
+<header><span class="badge">示意，非臨床診斷 · 示意</span>
+<h1>步態週期分析<span>GAIT CYCLE ANALYZER</span></h1>
+<p class="sub">節段模型步態：關節角度曲線、簡化逆動力學（關節力矩／功率）與地面反作用力合成。調整步頻與左右不對稱，觀察運動學如何傳播到動力學。<strong>本頁為教學示意，非臨床診斷工具。</strong></p></header>
+<main>
+<section class="card" aria-label="控制面板"><h2>🚶 步態參數</h2>
+<label>步頻 Cadence <output id="oCad"></output></label><input id="cadence" type="range" min="70" max="150" step="1" value="110">
+<label>體重 <output id="oMass"></output></label><input id="mass" type="range" min="35" max="120" step="1" value="70">
+<label>身高 <output id="oHeight"></output></label><input id="height" type="range" min="140" max="200" step="1" value="172">
+<label>左右不對稱 Asymmetry <output id="oAsym"></output></label><input id="asym" type="range" min="-40" max="40" step="1" value="0">
+<label>步長係數 <output id="oStep"></output></label><input id="stepFactor" type="range" min="0.6" max="1.4" step="0.05" value="1">
+<label>步態相位 Phase <output id="oPhase"></output></label><input id="phase" type="range" min="0" max="100" step="0.5" value="15">
+<div class="row"><button id="playBtn" type="button">⏸ 暫停動畫</button><button id="resetBtn" type="button">重設</button></div>
+<p class="note">不對稱 &gt; 0 表示右側承重較多：右腳 GRF 峰值與力矩上升、左腳下降，站立期比例亦偏移。步頻上升時 GRF 雙峰加深、關節功率放大。</p>
+<h2 style="margin-top:18px">步態事件（右腳）</h2>
+<div class="phasebar" aria-hidden="true"><div style="width:12%;background:#5b8cff"></div><div style="width:19%;background:#3f7ac9"></div><div style="width:19%;background:#57c96b"></div><div style="width:12%;background:#c9a13f"></div><div style="width:38%;background:#3a4460"></div></div>
+<p class="note">載重反應 0–12% · 站立中期 12–31% · 站立末期 31–50% · 擺盪前期 50–62% · 擺盪期 62–100%（示意分期）</p>
+</section>
+
+<div style="display:grid;gap:14px;align-content:start">
+<section class="card"><h2>📊 目前相位（示意）</h2><div class="kpis" id="kpis"></div><p class="note" id="eventMsg" role="status"></p></section>
+<section class="card"><h2>🦵 節段模型（側面）</h2>
+<canvas id="stick" width="720" height="340" aria-label="步態節段模型動畫"></canvas>
+<p class="legend"><span class="dot" style="background:#5b8cff"></span>右腿<span class="dot" style="background:#f08a4b"></span>左腿<span class="dot" style="background:#57c96b"></span>GRF 向量（示意）</p></section>
+<section class="card"><h2>📈 關節角度曲線</h2>
+<canvas id="angles" width="720" height="280" aria-label="髖膝踝角度曲線"></canvas>
+<p class="legend"><span class="dot" style="background:#5b8cff"></span>髖（屈曲+）<span class="dot" style="background:#f08a4b"></span>膝（屈曲+）<span class="dot" style="background:#57c96b"></span>踝（背屈+）</p></section>
+<section class="card"><h2>⚖️ 地面反作用力 GRF</h2>
+<canvas id="grfChart" width="720" height="280" aria-label="地面反作用力曲線"></canvas>
+<p class="note">垂直 GRF 呈典型雙峰（載重與蹬離，約 1.1–1.2×體重），站立中期谷值約 0.7×體重，擺盪期為零。前後向 GRF 先煞車（負）後推進（正）。</p></section>
+<section class="card"><h2>🧾 逆動力學摘要（簡化）</h2><table><thead><tr><th>關節</th><th>角度°</th><th>力矩 N·m/kg</th><th>功率 W/kg</th><th>解讀（示意）</th></tr></thead><tbody id="detail"></tbody></table>
+<p class="note">力矩由節段慣性＋GRF 力臂的簡化模型合成，功率 = 力矩 × 角速度；正功率為向心產生、負功率為離心吸收。</p></section>
+</div>
+
+<section class="card wide"><h2>模型說明</h2>
+<p class="note">角度曲線以正常行走關鍵幀平滑插值；GRF 以雙高斯峰＋前後向正弦合成；力矩曲線依步頻、體重與不對稱縮放。所有數值為教學示意，未經力板或動作捕捉校準，<strong>示意，非臨床診斷</strong>，不可用於醫療評估。</p></section>
+</main>
+<footer>非營利教育用途，教學示意模型；非醫療建議。本站為示意，非臨床診斷工具，不能取代專業醫療或復健評估。</footer>
+<script>
+(function(){
+"use strict";
+var DEFAULTS={cadence:110,mass:70,height:172,asym:0,stepFactor:1,phase:15,playing:true};
+var state=Object.assign({},DEFAULTS);
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function wrapPhase(p){return ((p%100)+100)%100;}
+// keyframes [phase%, deg] normal walking, schematic
+var HIP=[[0,28],[12,22],[31,8],[50,-8],[62,-10],[75,12],[87,26],[100,28]];
+var KNEE=[[0,6],[12,18],[25,8],[40,4],[50,12],[62,40],[73,60],[87,28],[100,6]];
+var ANKLE=[[0,0],[8,-8],[20,4],[40,10],[50,4],[62,-18],[75,-4],[87,2],[100,0]];
+var HIP_M=[[0,0.55],[15,0.75],[35,0.1],[50,-0.55],[62,-0.35],[80,0.15],[100,0.55]]; // Nm/kg extensor + (schematic sign)
+var KNEE_M=[[0,0.15],[15,0.55],[30,0.05],[50,0.25],[62,-0.1],[80,0.05],[100,0.15]];
+var ANKLE_M=[[0,-0.05],[15,0.35],[40,0.95],[50,1.25],[62,0.1],[75,-0.05],[100,-0.05]]; // plantarflexor +
+function interp(table,p){
+ p=wrapPhase(p);
+ for(var i=0;i<table.length-1;i++){
+   var a=table[i],b=table[i+1];
+   if(p>=a[0]&&p<=b[0]){var t=(p-a[0])/Math.max(1e-9,b[0]-a[0]);var s=0.5-0.5*Math.cos(Math.PI*t);return a[1]+(b[1]-a[1])*s;}
+ }
+ return table[table.length-1][1];
+}
+function speedFactor(cadence){return clamp(0.82+ (cadence-90)*0.0045,0.72,1.18);} // scales dynamics with cadence
+function jointAngles(phase,opts){
+ opts=opts||{};var cad=opts.cadence||state.cadence;
+ var amp=clamp(0.8+ (cad-80)*0.004,0.75,1.18);
+ var hip=interp(HIP,phase)*amp, knee=Math.max(0,interp(KNEE,phase)*(0.85+0.15*amp)), ankle=interp(ANKLE,phase);
+ return {hip:hip,knee:knee,ankle:ankle};
+}
+function angularVelocity(phase,opts){ // deg per %cycle -> rad/s using cadence
+ opts=opts||{};var cad=opts.cadence||state.cadence;
+ var cycleSec=120/cad; // one full gait cycle = 2 steps
+ var a=jointAngles(phase-0.6,opts),b=jointAngles(phase+0.6,opts),out={};
+ ["hip","knee","ankle"].forEach(function(j){out[j]=(b[j]-a[j])/1.2/100/cycleSec*Math.PI/180;}); // rad/s
+ return out;
+}
+function stanceFraction(opts){opts=opts||{};var cad=opts.cadence||state.cadence;return clamp(0.66-(cad-90)*0.0012,0.56,0.68);}
+function grf(phase,opts){
+ opts=opts||{};var cad=opts.cadence||state.cadence,mass=opts.mass||state.mass;
+ var asym=(opts.asym==null?state.asym:opts.asym)/100; // + right dominant
+ var side=opts.side||"right";
+ var sideScale=side==="right"?1+asym*0.55:1-asym*0.55;
+ var sf=stanceFraction(opts)*100; // toe-off phase %
+ var p=wrapPhase(phase);
+ var bw=mass*9.81;
+ if(p>=sf)return {verticalBW:0,verticalN:0,apBW:0,apN:0,stance:false,toeOff:sf};
+ var t=p/sf; // 0..1 within stance
+ var peak=clamp(1.08+ (cad-90)*0.0015,1.08,1.22)*sideScale;
+ var valley=clamp(0.82-(cad-90)*0.002,0.62,0.86);
+ function gauss(x,mu,sig){var d=(x-mu)/sig;return Math.exp(-d*d);}
+ var v=valley+(peak-valley)*Math.max(gauss(t,0.22,0.17),gauss(t,0.78,0.17));
+ // taper to zero at heel strike / toe off
+ v*=Math.min(1,Math.min(t,1-t)/0.045+0.12);
+ v=Math.max(0,v);
+ var ap=-0.16*speedFactor(cad)*sideScale*Math.sin(2*Math.PI*t); // braking then propulsion
+ if(t<0.04||t>0.96)ap*=Math.min(t,1-t)/0.04;
+ return {verticalBW:v,verticalN:v*bw,apBW:ap,apN:ap*bw,stance:true,toeOff:sf,peakBW:peak};
+}
+function jointMoments(phase,opts){
+ opts=opts||{};var cad=opts.cadence||state.cadence;
+ var asym=(opts.asym==null?state.asym:opts.asym)/100,side=opts.side||"right";
+ var sideScale=side==="right"?1+asym*0.5:1-asym*0.5;
+ var s=speedFactor(cad)*sideScale;
+ var inSwing=wrapPhase(phase)>=stanceFraction(opts)*100;
+ var swingScale=inSwing?0.35:1;
+ return {hip:interp(HIP_M,phase)*s*swingScale,knee:interp(KNEE_M,phase)*s*swingScale,ankle:interp(ANKLE_M,phase)*s*(inSwing?0.15:1)};
+}
+function jointPowers(phase,opts){
+ var m=jointMoments(phase,opts),w=angularVelocity(phase,opts);
+ return {hip:m.hip*w.hip,knee:m.knee*w.knee,ankle:m.ankle*w.ankle};
+}
+function gaitSummary(opts){
+ opts=Object.assign({},state,opts||{});
+ var stepLength=0.415*(opts.height/100)*opts.stepFactor*(0.85+ (opts.cadence-90)*0.002);
+ var speed=opts.cadence*stepLength/60; // m/s
+ var asymStep=1+(opts.asym/100)*0.6;
+ return {stepLength:stepLength,strideLength:stepLength*2,speed:speed,speedKmh:speed*3.6,
+  cycleTime:120/opts.cadence,stanceFraction:stanceFraction(opts),doubleSupport:Math.max(0,2*stanceFraction(opts)-1),
+  rightStep:stepLength*asymStep,leftStep:stepLength*(2-asymStep),
+  symmetryIndex:100*Math.abs(opts.asym)/100};
+}
+function segmentPositions(phase,opts){
+ opts=Object.assign({},state,opts||{});
+ var H=opts.height/100,thigh=0.245*H,shank=0.246*H,foot=0.152*H;
+ function leg(p){
+   var a=jointAngles(p,opts);
+   var hipH=0.53*H-0.018*Math.cos(4*Math.PI*wrapPhase(p)/100); // vertical bob twice per cycle
+   var hipX=0;
+   var thighAng=(a.hip-90)*Math.PI/180; // from horizontal; hip flexion forward
+   // direction: forward = +x, down = -y; thigh points down-forward when flexed
+   var kneeX=hipX+thigh*Math.sin(a.hip*Math.PI/180),kneeY=hipH-thigh*Math.cos(a.hip*Math.PI/180);
+   var shankAng=(a.hip-a.knee)*Math.PI/180;
+   var ankleX=kneeX+shank*Math.sin(shankAng),ankleY=kneeY-shank*Math.cos(shankAng);
+   var footAng=(-a.ankle)*Math.PI/180; // dorsiflexion toes up
+   var toeX=ankleX+foot*Math.cos(footAng),toeY=Math.max(0.01,ankleY+foot*Math.sin(footAng)*0.4-0.03);
+   return {hip:{x:hipX,y:hipH},knee:{x:kneeX,y:kneeY},ankle:{x:ankleX,y:Math.max(0.04,ankleY)},toe:{x:toeX,y:toeY},angles:a};
+ }
+ var right=leg(phase),left=leg(wrapPhase(phase+50+(opts.asym||0)*0.15));
+ return {right:right,left:left,hipHeight:right.hip.y,lengths:{thigh:thigh,shank:shank,foot:foot}};
+}
+function gaitEvent(phase){
+ var p=wrapPhase(phase);
+ if(p<12)return "載重反應期 Loading response";
+ if(p<31)return "站立中期 Mid stance";
+ if(p<50)return "站立末期 Terminal stance";
+ if(p<62)return "擺盪前期 Pre-swing";
+ if(p<75)return "擺盪初期 Initial swing";
+ if(p<87)return "擺盪中期 Mid swing";
+ return "擺盪末期 Terminal swing";
+}
+// ---------- UI ----------
+function $(id){return document.getElementById(id);}
+function ctxOf(id){try{var c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function axes(ctx,W,H,pad,ymin,ymax,label){
+ ctx.strokeStyle="#2b3a5f";ctx.fillStyle="#9fb0d4";ctx.font="12px system-ui";
+ for(var g=0;g<=4;g++){var v=ymin+(ymax-ymin)*g/4,y=pad+(H-2*pad)*(1-g/4);
+  ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(W-14,y);ctx.stroke();ctx.fillText(v.toFixed(ymax<=2?1:0),6,y+4);}
+ ctx.fillText(label,pad,18);ctx.fillText("0%",pad,H-10);ctx.fillText("50%",W/2,H-10);ctx.fillText("100%",W-48,H-10);
+ return {x:function(p){return pad+(W-pad-14)*p/100;},y:function(v){return pad+(H-2*pad)*(1-(v-ymin)/(ymax-ymin));}};
+}
+function drawStick(){
+ var ctx=ctxOf("stick");if(!ctx)return;var W=720,H=340;
+ ctx.clearRect(0,0,W,H);
+ var pos=segmentPositions(state.phase,state),scale=300/(state.height/100),ox=W/2,oy=H-36;
+ ctx.strokeStyle="#2b3a5f";ctx.beginPath();ctx.moveTo(20,oy);ctx.lineTo(W-20,oy);ctx.stroke();
+ function P(pt){return [ox+pt.x*scale,oy-pt.y*scale];}
+ function drawLeg(leg,color){
+   ctx.strokeStyle=color;ctx.lineWidth=7;ctx.lineCap="round";ctx.beginPath();
+   [leg.hip,leg.knee,leg.ankle,leg.toe].forEach(function(pt,i){var q=P(pt);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+   ctx.stroke();ctx.fillStyle=color;
+   [leg.hip,leg.knee,leg.ankle].forEach(function(pt){var q=P(pt);ctx.beginPath();ctx.arc(q[0],q[1],6,0,7);ctx.fill();});
+ }
+ drawLeg(pos.left,"#f08a4b");drawLeg(pos.right,"#5b8cff");
+ // trunk + head
+ var hip=P(pos.right.hip);ctx.strokeStyle="#e8ecf7";ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(hip[0],hip[1]);ctx.lineTo(hip[0]+8,hip[1]-95);ctx.stroke();
+ ctx.fillStyle="#e8ecf7";ctx.beginPath();ctx.arc(hip[0]+12,hip[1]-118,17,0,7);ctx.fill();
+ // GRF vector under right foot
+ var g=grf(state.phase,state);
+ if(g.verticalBW>0.02){var f=P(pos.right.ankle);ctx.strokeStyle="#57c96b";ctx.lineWidth=4;ctx.beginPath();
+  ctx.moveTo(f[0],oy);ctx.lineTo(f[0]+g.apBW*260,oy-g.verticalBW*120);ctx.stroke();
+  ctx.fillStyle="#57c96b";ctx.font="13px system-ui";ctx.fillText("GRF "+g.verticalBW.toFixed(2)+"×BW",f[0]+10,oy-g.verticalBW*120);}
+ ctx.fillStyle="#9fb0d4";ctx.font="13px system-ui";ctx.fillText("相位 "+state.phase.toFixed(0)+"% · "+gaitEvent(state.phase),20,24);
+}
+function drawAngles(){
+ var ctx=ctxOf("angles");if(!ctx)return;var W=720,H=280,pad=42;
+ ctx.clearRect(0,0,W,H);var ax=axes(ctx,W,H,pad,-30,75,"角度 °（示意）");
+ [["hip","#5b8cff"],["knee","#f08a4b"],["ankle","#57c96b"]].forEach(function(pair){
+  ctx.beginPath();ctx.strokeStyle=pair[1];ctx.lineWidth=2.5;
+  for(var p=0;p<=100;p+=1){var v=jointAngles(p,state)[pair[0]];p?ctx.lineTo(ax.x(p),ax.y(v)):ctx.moveTo(ax.x(p),ax.y(v));}
+  ctx.stroke();});
+ ctx.lineWidth=1;ctx.strokeStyle="#ffe58a";ctx.beginPath();ctx.moveTo(ax.x(state.phase),pad);ctx.lineTo(ax.x(state.phase),H-pad);ctx.stroke();
+}
+function drawGRF(){
+ var ctx=ctxOf("grfChart");if(!ctx)return;var W=720,H=280,pad=42;
+ ctx.clearRect(0,0,W,H);var ax=axes(ctx,W,H,pad,-0.3,1.45,"×體重 BW（示意）");
+ ctx.beginPath();ctx.strokeStyle="#5b8cff";ctx.lineWidth=3;
+ for(var p=0;p<=100;p+=0.5){var v=grf(p,state).verticalBW;p?ctx.lineTo(ax.x(p),ax.y(v)):ctx.moveTo(ax.x(p),ax.y(v));}
+ ctx.stroke();ctx.beginPath();ctx.strokeStyle="#f08a4b";ctx.lineWidth=2;
+ for(var q=0;q<=100;q+=0.5){var v2=grf(q,state).apBW;q?ctx.lineTo(ax.x(q),ax.y(v2)):ctx.moveTo(ax.x(q),ax.y(v2));}
+ ctx.stroke();ctx.lineWidth=1;ctx.strokeStyle="#ffe58a";ctx.beginPath();ctx.moveTo(ax.x(state.phase),pad);ctx.lineTo(ax.x(state.phase),H-pad);ctx.stroke();
+ ctx.fillStyle="#5b8cff";ctx.fillText("垂直 GRF（右）",pad+8,34);ctx.fillStyle="#f08a4b";ctx.fillText("前後向 GRF",pad+120,34);
+}
+function render(){
+ var sum=gaitSummary(state),a=jointAngles(state.phase,state),g=grf(state.phase,state),
+     gl=grf(wrapPhase(state.phase+50),Object.assign({},state,{side:"left"})),
+     m=jointMoments(state.phase,state),pw=jointPowers(state.phase,state);
+ $("oCad").textContent=state.cadence+" 步/分";$("oMass").textContent=state.mass+" kg";$("oHeight").textContent=state.height+" cm";
+ $("oAsym").textContent=(state.asym>0?"右 +":state.asym<0?"左 +":"")+Math.abs(state.asym)+"%";
+ $("oStep").textContent="×"+state.stepFactor.toFixed(2);$("oPhase").textContent=state.phase.toFixed(0)+"%";
+ var kpis=[[sum.speed.toFixed(2)+" m/s","步速（"+sum.speedKmh.toFixed(1)+" km/h）"],
+  [sum.stepLength.toFixed(2)+" m","平均步長"],[sum.cycleTime.toFixed(2)+" s","步態週期"],
+  [(sum.stanceFraction*100).toFixed(0)+"%","站立期比例"],[g.verticalBW.toFixed(2)+"×BW","右腳垂直 GRF"],
+  [gl.verticalBW.toFixed(2)+"×BW","左腳垂直 GRF（對側）"],[g.verticalN.toFixed(0)+" N","右腳 GRF 牛頓"],
+  [(sum.doubleSupport*100).toFixed(0)+"%","雙腳支撐期"]];
+ $("kpis").innerHTML=kpis.map(function(x){return '<div class="kpi"><b>'+x[0]+"</b><span>"+x[1]+"</span></div>";}).join("");
+ $("eventMsg").textContent="目前："+gaitEvent(state.phase)+"。右步長 "+sum.rightStep.toFixed(2)+" m／左步長 "+sum.leftStep.toFixed(2)+" m（示意，非臨床診斷）。";
+ var rows=[["髖 Hip",a.hip,m.hip,pw.hip,a.hip>15?"屈曲，準備載重":a.hip<-5?"伸展，推進身體":"過渡"],
+  ["膝 Knee",a.knee,m.knee,pw.knee,a.knee>40?"擺盪屈曲，足部離地":"承重緩衝"],
+  ["踝 Ankle",a.ankle,m.ankle,pw.ankle,m.ankle>0.8?"蹠屈肌蹬離推進":a.ankle<-8?"蹠屈，足尖離地":"背屈前進"]];
+ $("detail").innerHTML=rows.map(function(r){return "<tr><td>"+r[0]+"</td><td>"+r[1].toFixed(1)+"</td><td>"+r[2].toFixed(2)+"</td><td>"+r[3].toFixed(2)+"</td><td>"+r[4]+"</td></tr>";}).join("");
+ drawStick();drawAngles();drawGRF();
+}
+var fields=["cadence","mass","height","asym","stepFactor","phase"];
+function syncInputs(){fields.forEach(function(f){$(f).value=state[f];});}
+fields.forEach(function(f){$(f).addEventListener("input",function(e){state[f]=parseFloat(e.target.value);render();});});
+$("playBtn").addEventListener("click",function(){state.playing=!state.playing;this.textContent=state.playing?"⏸ 暫停動畫":"▶ 播放動畫";});
+$("resetBtn").addEventListener("click",function(){var p=state.playing;Object.assign(state,DEFAULTS);state.playing=p;syncInputs();render();});
+syncInputs();render();
+var last=null;
+function loop(ts){
+ if(state.playing&&ctxOf("stick")){
+   if(last!=null){var dt=Math.min(0.05,(ts-last)/1000);state.phase=wrapPhase(state.phase+dt/(120/state.cadence)*100);$("phase").value=state.phase;render();}
+   last=ts;
+ } else last=ts;
+ if(typeof requestAnimationFrame==="function")requestAnimationFrame(loop);
+}
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(loop);
+window.__app={state:state,jointAngles:jointAngles,angularVelocity:angularVelocity,grf:grf,jointMoments:jointMoments,
+ jointPowers:jointPowers,gaitSummary:gaitSummary,segmentPositions:segmentPositions,gaitEvent:gaitEvent,
+ stanceFraction:stanceFraction,wrapPhase:wrapPhase,getState:function(){return state;},render:render};
+})();
+</script></body></html>
